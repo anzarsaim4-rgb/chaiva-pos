@@ -9,6 +9,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
@@ -1223,6 +1224,7 @@
 
             const newHash = await hashPasswordSHA256(newP);
             localStorage.setItem(STORAGE_KEYS.PASSWORD, newHash);
+            await syncKeyToCloud(STORAGE_KEYS.PASSWORD, newHash);
             logAuditEvent('PASSWORD_CHANGED', `Encrypted password updated by ${activeStaff.name}`);
             closePasswordSettingsModal();
             showToast('✅ Encrypted POS Password Updated!');
@@ -1249,7 +1251,75 @@
                 e.returnValue = '';
             }
         });
+// =========================================================================
+        // SUPABASE REAL-TIME CLOUD SYNC ENGINE (LAPTOP + IPHONE LIVE SYNC)
+        // =========================================================================
+        const SUPABASE_URL = 'https://uoamagjstywelzoswnlz.supabase.co';
+        const SUPABASE_ANON_KEY = 'sb_publishable_WChJ0yaKW2VPRCdP3wil1w_lkMYdfbQ';
 
+        let supabaseClient = null;
+        if (window.supabase && SUPABASE_URL.startsWith('https://')) {
+            supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+        }
+
+        async function syncKeyToCloud(key, value) {
+            if (!supabaseClient) return;
+            try {
+                await supabaseClient
+                    .from('chaiva_pos_store')
+                    .upsert({
+                        store_key: key,
+                        store_value: value,
+                        updated_at: new Date().toISOString()
+                    }, { onConflict: 'store_key' });
+            } catch (err) {
+                console.warn('Cloud sync queued (offline):', err);
+            }
+        }
+
+        async function pullInitialCloudState() {
+            if (!supabaseClient) return;
+            try {
+                const { data, error } = await supabaseClient
+                    .from('chaiva_pos_store')
+                    .select('store_key, store_value');
+
+                if (error || !data) return;
+
+                if (data.length === 0) {
+                    await syncKeyToCloud(STORAGE_KEYS.MENU, menuItems);
+                    await syncKeyToCloud(STORAGE_KEYS.BILLS, billsByDate);
+                    await syncKeyToCloud(STORAGE_KEYS.SEQ, permanentBillCounter);
+                    await syncKeyToCloud(STORAGE_KEYS.AUDIT, auditLogs);
+                    await syncKeyToCloud(STORAGE_KEYS.STAFF, staffMembers);
+                    const pwdHash = await getActivePasswordHash();
+                    await syncKeyToCloud(STORAGE_KEYS.PASSWORD, pwdHash);
+                } else {
+                    data.forEach(row => {
+                        localStorage.setItem(row.store_key, JSON.stringify(row.store_value));
+                    });
+                    loadAppState();
+                    refreshAllViews();
+                }
+            } catch (err) {
+                console.warn('Cloud pull skipped (offline mode):', err);
+            }
+        }
+
+        function subscribeToCloudRealtime() {
+            if (!supabaseClient) return;
+            supabaseClient
+                .channel('chaiva-pos-live')
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'chaiva_pos_store' }, (payload) => {
+                    const row = payload.new;
+                    if (!row || !row.store_key) return;
+                    localStorage.setItem(row.store_key, JSON.stringify(row.store_value));
+                    loadAppState();
+                    refreshAllViews();
+                    showToast('☁️ Live synced from cloud!');
+                })
+                .subscribe();
+        }
         // =========================================================================
         // 3. DUAL-PERSISTENCE ENGINE (INDEXEDDB + LOCALSTORAGE VERIFICATION)
         // =========================================================================
@@ -1291,6 +1361,7 @@
                     tx.objectStore('kv_store').put(value, key);
                 } catch (e) {}
             }
+            syncKeyToCloud(key, value);
         }
 
         function updateSyncBadge(ok) {
@@ -2890,6 +2961,8 @@
         window.addEventListener('DOMContentLoaded', async () => {
             await initIndexedDB();
             loadAppState();
+            await pullInitialCloudState();
+            subscribeToCloudRealtime();
             refreshAllViews();
             setTimeout(() => {
                 document.getElementById('unlockPasswordInput')?.focus();

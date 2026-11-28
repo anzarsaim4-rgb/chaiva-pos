@@ -1,4 +1,4 @@
-const CACHE_NAME = 'chaiva-pos-pwa-v5';
+const CACHE_NAME = 'chaiva-pos-pwa-v6';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

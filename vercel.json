@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/supabase/:path*",
-      "destination": "https://uoamagjstywelzoswilz.supabase.co/:path*"
+      "destination": "https://uoamaqjsfywelzoswilz.supabase.co/:path*"
     }
   ],
   "headers": [

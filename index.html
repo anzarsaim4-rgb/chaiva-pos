@@ -9,7 +9,6 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
@@ -1252,60 +1251,70 @@
             }
         });
 // =========================================================================
-        // SUPABASE REAL-TIME CLOUD SYNC ENGINE (LAPTOP + IPHONE LIVE SYNC)
+        // DIRECT SUPABASE CLOUD SYNC ENGINE (WORKS IN SAFARI LOCKDOWN MODE)
         // =========================================================================
         const SUPABASE_URL = 'https://uoamagjstywelzoswnlz.supabase.co';
         const SUPABASE_ANON_KEY = 'sb_publishable_WChJ0yaKW2VPRCdP3wil1w_lkMYdfbQ';
 
-        let supabaseClient = null;
-        if (window.supabase && SUPABASE_URL.startsWith('https://')) {
-            supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+        function getSupabaseHeaders(extra = {}) {
+            return {
+                'apikey': SUPABASE_ANON_KEY,
+                'Content-Type': 'application/json',
+                ...extra
+            };
         }
 
         async function syncKeyToCloud(key, value) {
-            if (!supabaseClient) return;
             try {
-                await supabaseClient
-                    .from('chaiva_pos_store')
-                    .upsert({
+                const res = await fetch(`${SUPABASE_URL}/rest/v1/chaiva_pos_store?on_conflict=store_key`, {
+                    method: 'POST',
+                    headers: getSupabaseHeaders({ 'Prefer': 'resolution=merge-duplicates,return=minimal' }),
+                    body: JSON.stringify({
                         store_key: key,
                         store_value: value,
                         updated_at: new Date().toISOString()
-                    }, { onConflict: 'store_key' });
+                    })
+                });
+                if (!res.ok) {
+                    updateSyncBadge(false, `Cloud Err ${res.status}`);
+                    return false;
+                }
+                updateSyncBadge(true, 'Cloud Live');
+                return true;
             } catch (err) {
-                console.warn('Cloud sync queued (offline):', err);
+                return false;
             }
         }
 
-       async function pushAllLocalToCloud() {
-            if (!supabaseClient) return;
-            await syncKeyToCloud(STORAGE_KEYS.MENU, menuItems);
-            await syncKeyToCloud(STORAGE_KEYS.BILLS, billsByDate);
+        async function pushAllLocalToCloud() {
+            const ok1 = await syncKeyToCloud(STORAGE_KEYS.MENU, menuItems);
+            const ok2 = await syncKeyToCloud(STORAGE_KEYS.BILLS, billsByDate);
             await syncKeyToCloud(STORAGE_KEYS.SEQ, permanentBillCounter);
             await syncKeyToCloud(STORAGE_KEYS.AUDIT, auditLogs);
             await syncKeyToCloud(STORAGE_KEYS.STAFF, staffMembers);
             const pwdHash = await getActivePasswordHash();
-            await syncKeyToCloud(STORAGE_KEYS.PASSWORD, pwdHash);
+            const ok3 = await syncKeyToCloud(STORAGE_KEYS.PASSWORD, pwdHash);
+            return ok1 && ok2 && ok3;
         }
 
         async function pullInitialCloudState() {
-            if (!supabaseClient) return;
             try {
-                const { data, error } = await supabaseClient
-                    .from('chaiva_pos_store')
-                    .select('store_key, store_value');
+                const res = await fetch(`${SUPABASE_URL}/rest/v1/chaiva_pos_store?select=store_key,store_value`, {
+                    method: 'GET',
+                    headers: getSupabaseHeaders()
+                });
 
-                if (error) {
-                    console.error('Supabase fetch error:', error.message);
+                if (!res.ok) {
+                    updateSyncBadge(false, `Sync Err ${res.status}`);
                     return;
                 }
 
+                const data = await res.json();
                 const localBillCount = Object.values(billsByDate).flat().length;
 
-                if (!data || data.length === 0) {
-                    // Cloud khaali hai: Laptop ka saara data + password cloud par upload karein
-                    await pushAllLocalToCloud();
-                    showToast('☁️ Local data uploaded to Cloud!');
+                if (!Array.isArray(data) || data.length === 0) {
+                    const uploaded = await pushAllLocalToCloud();
+                    if (uploaded) showToast('☁️ Laptop data & password Cloud par upload ho gaya!');
                 } else {
                     const cloudBillsRow = data.find(r => r.store_key === STORAGE_KEYS.BILLS);
                     const cloudBillCount = cloudBillsRow && cloudBillsRow.store_value
@@ -1313,11 +1322,9 @@
                         : 0;
 
                     if (localBillCount > 0 && cloudBillCount === 0) {
-                        // Laptop par bills hain par cloud par 0 bills hain -> Laptop data cloud par bhejein
-                        await pushAllLocalToCloud();
-                        showToast('☁️ Laptop bills synced to Cloud!');
+                        const uploaded = await pushAllLocalToCloud();
+                        if (uploaded) showToast('☁️ ₹600 Sales & Password Cloud par sync ho gaya!');
                     } else {
-                        // Cloud se latest data & password pull karein
                         let changed = false;
                         data.forEach(row => {
                             const incoming = JSON.stringify(row.store_value);
@@ -1329,33 +1336,18 @@
                         if (changed) {
                             loadAppState();
                             refreshAllViews();
+                            showToast('☁️ Live data updated from Cloud!');
                         }
+                        updateSyncBadge(true, 'Cloud Live');
                     }
                 }
-            } catch (err) {
-                console.warn('Cloud pull skipped (offline mode):', err);
-            }
+            } catch (err) {}
         }
 
         function subscribeToCloudRealtime() {
-            if (!supabaseClient) return;
-            // 1. WebSocket Realtime (Laptop / Android / Normal Safari)
-            supabaseClient
-                .channel('chaiva-pos-live')
-                .on('postgres_changes', { event: '*', schema: 'public', table: 'chaiva_pos_store' }, (payload) => {
-                    const row = payload.new;
-                    if (!row || !row.store_key) return;
-                    localStorage.setItem(row.store_key, JSON.stringify(row.store_value));
-                    loadAppState();
-                    refreshAllViews();
-                    showToast('☁️ Live synced from cloud!');
-                })
-                .subscribe();
-
-            // 2. Fallback Polling every 5s (iPhone Safari Lockdown Mode ke liye)
             setInterval(() => {
                 pullInitialCloudState();
-            }, 5000);
+            }, 4000);
         }
         // =========================================================================
         // 3. DUAL-PERSISTENCE ENGINE (INDEXEDDB + LOCALSTORAGE VERIFICATION)
@@ -1401,11 +1393,11 @@
             syncKeyToCloud(key, value);
         }
 
-        function updateSyncBadge(ok) {
-            const el = document.getElementById('dbSyncBadge');
-            if (!el) return;
-            el.textContent = ok ? '● DB Verified' : '⚠️ Backup Needed';
-        }
+      function updateSyncBadge(ok, customLabel) {
+         const el = document.getElementById('dbSyncBadge');
+         if (!el) return;
+         el.textContent = ok ? `● ${customLabel || 'Cloud Live'}` : `⚠️ ${customLabel || 'Sync Error'}`;
+     }
 
         // =========================================================================
         // 4. GLOBAL APPLICATION STATE

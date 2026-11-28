@@ -1277,6 +1277,17 @@
             }
         }
 
+       async function pushAllLocalToCloud() {
+            if (!supabaseClient) return;
+            await syncKeyToCloud(STORAGE_KEYS.MENU, menuItems);
+            await syncKeyToCloud(STORAGE_KEYS.BILLS, billsByDate);
+            await syncKeyToCloud(STORAGE_KEYS.SEQ, permanentBillCounter);
+            await syncKeyToCloud(STORAGE_KEYS.AUDIT, auditLogs);
+            await syncKeyToCloud(STORAGE_KEYS.STAFF, staffMembers);
+            const pwdHash = await getActivePasswordHash();
+            await syncKeyToCloud(STORAGE_KEYS.PASSWORD, pwdHash);
+        }
+
         async function pullInitialCloudState() {
             if (!supabaseClient) return;
             try {
@@ -1284,22 +1295,42 @@
                     .from('chaiva_pos_store')
                     .select('store_key, store_value');
 
-                if (error || !data) return;
+                if (error) {
+                    console.error('Supabase fetch error:', error.message);
+                    return;
+                }
 
-                if (data.length === 0) {
-                    await syncKeyToCloud(STORAGE_KEYS.MENU, menuItems);
-                    await syncKeyToCloud(STORAGE_KEYS.BILLS, billsByDate);
-                    await syncKeyToCloud(STORAGE_KEYS.SEQ, permanentBillCounter);
-                    await syncKeyToCloud(STORAGE_KEYS.AUDIT, auditLogs);
-                    await syncKeyToCloud(STORAGE_KEYS.STAFF, staffMembers);
-                    const pwdHash = await getActivePasswordHash();
-                    await syncKeyToCloud(STORAGE_KEYS.PASSWORD, pwdHash);
+                const localBillCount = Object.values(billsByDate).flat().length;
+
+                if (!data || data.length === 0) {
+                    // Cloud khaali hai: Laptop ka saara data + password cloud par upload karein
+                    await pushAllLocalToCloud();
+                    showToast('☁️ Local data uploaded to Cloud!');
                 } else {
-                    data.forEach(row => {
-                        localStorage.setItem(row.store_key, JSON.stringify(row.store_value));
-                    });
-                    loadAppState();
-                    refreshAllViews();
+                    const cloudBillsRow = data.find(r => r.store_key === STORAGE_KEYS.BILLS);
+                    const cloudBillCount = cloudBillsRow && cloudBillsRow.store_value
+                        ? Object.values(cloudBillsRow.store_value).flat().length
+                        : 0;
+
+                    if (localBillCount > 0 && cloudBillCount === 0) {
+                        // Laptop par bills hain par cloud par 0 bills hain -> Laptop data cloud par bhejein
+                        await pushAllLocalToCloud();
+                        showToast('☁️ Laptop bills synced to Cloud!');
+                    } else {
+                        // Cloud se latest data & password pull karein
+                        let changed = false;
+                        data.forEach(row => {
+                            const incoming = JSON.stringify(row.store_value);
+                            if (localStorage.getItem(row.store_key) !== incoming) {
+                                localStorage.setItem(row.store_key, incoming);
+                                changed = true;
+                            }
+                        });
+                        if (changed) {
+                            loadAppState();
+                            refreshAllViews();
+                        }
+                    }
                 }
             } catch (err) {
                 console.warn('Cloud pull skipped (offline mode):', err);
@@ -1308,6 +1339,7 @@
 
         function subscribeToCloudRealtime() {
             if (!supabaseClient) return;
+            // 1. WebSocket Realtime (Laptop / Android / Normal Safari)
             supabaseClient
                 .channel('chaiva-pos-live')
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'chaiva_pos_store' }, (payload) => {
@@ -1319,6 +1351,11 @@
                     showToast('☁️ Live synced from cloud!');
                 })
                 .subscribe();
+
+            // 2. Fallback Polling every 5s (iPhone Safari Lockdown Mode ke liye)
+            setInterval(() => {
+                pullInitialCloudState();
+            }, 5000);
         }
         // =========================================================================
         // 3. DUAL-PERSISTENCE ENGINE (INDEXEDDB + LOCALSTORAGE VERIFICATION)

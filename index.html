@@ -1254,11 +1254,11 @@
         // DIRECT SUPABASE CLOUD SYNC ENGINE (WORKS IN SAFARI LOCKDOWN MODE)
         // =========================================================================
         const SUPABASE_URL = window.location.origin + '/supabase';
-        const SUPABASE_ANON_KEY = 'sb_publishable_WChJ0yaKW2VPRCdP3wil1w_lkMYdfbQ';
+        const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVvYW1hcWpzZnl3ZWx6b3N3aWx6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4NzE3MzUsImV4cCI6MjExMTQ0NzczNX0.JIkqZAHplMgOa0-w1g1oZcr0vrGR4DU-C_044Z0-Udg';
 
         function getSupabaseHeaders(extra = {}) {
             return {
-                'apikey': SUPABASE_ANON_KEY,
+                'apikey': SUPABASE_ANON_KEY, 'Authorization': 'Bearer ' + SUPABASE_ANON_KEY,
                 'Content-Type': 'application/json',
                 ...extra
             };

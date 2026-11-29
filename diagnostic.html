@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CHAIVA POS — Live System & Sync Diagnostics</title>
+  <style>
+    :root {
+      --bg: #0b0c10;
+      --card: #14161d;
+      --border: #262936;
+      --gold: #d4af37;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --ok: #10b981;
+      --err: #ef4444;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace; }
+    body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); }
+    .container { max-width: 820px; margin: 0 auto; }
+    .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bottom: 16px; }
+    .title { color: var(--gold); font-size: 18px; font-weight: 700; letter-spacing: 1px; }
+    .btn { background: var(--gold); color: #000; border: none; padding: 8px 14px; border-radius: 6px; font-weight: 700; cursor: pointer; font-size: 13px; }
+    .btn-sec { background: #1f2330; color: var(--text); border: 1px solid var(--border); padding: 8px 12px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+    .btn-danger { background: #3b1219; color: #fca5a5; border: 1px solid #7f1d1d; padding: 8px 12px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+    .card h3 { margin: 0 0 8px 0; font-size: 12px; text-transform: uppercase; color: var(--muted); }
+    .status { font-size: 15px; font-weight: 700; }
+    .ok { color: var(--ok); }
+    .err { color: var(--err); }
+    .warn { color: var(--warn); }
+    .detail { font-size: 12px; color: var(--muted); margin-top: 6px; word-break: break-all; line-height: 1.45; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+    .log-box { background: #07080b; border: 1px solid var(--border); border-radius: 10px; padding: 12px; font-size: 12px; max-height: 360px; overflow-y: auto; white-space: pre-wrap; line-height: 1.5; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <div>
+      <div class="title">CHAIVA POS — SYSTEM DIAGNOSTICS</div>
+      <div class="detail" id="device-info">Detecting device...</div>
+    </div>
+    <button class="btn" onclick="runAllChecks()">↻ Run Full Check</button>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h3>1. Network & Vercel Proxy</h3>
+      <div class="status" id="net-status">Checking...</div>
+      <div class="detail" id="net-detail">-</div>
+    </div>
+    <div class="card">
+      <h3>2. Supabase Auth & DB Table</h3>
+      <div class="status" id="db-status">Checking...</div>
+      <div class="detail" id="db-detail">-</div>
+    </div>
+    <div class="card">
+      <h3>3. Sync & Password State</h3>
+      <div class="status" id="sync-status">Checking...</div>
+      <div class="detail" id="sync-detail">-</div>
+    </div>
+    <div class="card">
+      <h3>4. Cache & Service Worker</h3>
+      <div class="status" id="sw-status">Checking...</div>
+      <div class="detail" id="sw-detail">-</div>
+    </div>
+  </div>
+
+  <div class="actions">
+    <button class="btn-sec" onclick="testWriteAndRead()">🧪 Test Cloud Read/Write</button>
+    <button class="btn-sec" onclick="forcePushLocalToCloud()">⬆️ Push This Device Data to Cloud</button>
+    <button class="btn-sec" onclick="forcePullCloudToLocal()">⬇️ Pull Cloud Data to This Device</button>
+    <button class="btn-danger" onclick="clearSwAndReload()">🧹 Reset Cache & SW</button>
+    <a href="/" class="btn-sec" style="text-decoration:none; display:inline-flex; align-items:center;">← Back to POS</a>
+  </div>
+
+  <div class="card">
+    <h3>Live Diagnostic Report (Exact Root Cause & Logs)</h3>
+    <div class="log-box" id="log-output">Initializing diagnostics...</div>
+  </div>
+</div>
+
+<script>
+  const PROXY_URL = window.location.origin + '/supabase';
+  const DIRECT_URL = 'https://uoamaqjsfywelzoswilz.supabase.co';
+  const ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVvYW1hcWpzZnl3ZWx6b3N3aWx6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4NzE3MzUsImV4cCI6MjExMTQ0NzczNX0.JIkqZAHplMgOa0-w1g1oZcr0vrGR4DU-C_044Z0-Udg';
+  const TABLE = 'chaiva_pos_store';
+
+  const logs = [];
+  function log(msg, type = 'INFO') {
+    const time = new Date().toLocaleTimeString();
+    logs.push(`[${time}] [${type}] ${msg}`);
+    document.getElementById('log-output').textContent = logs.join('\n');
+  }
+
+  function headers() {
+    return {
+      'apikey': ANON_KEY,
+      'Authorization': 'Bearer ' + ANON_KEY,
+      'Content-Type': 'application/json'
+    };
+  }
+
+  async function runAllChecks() {
+    logs.length = 0;
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+    document.getElementById('device-info').textContent = `${isIOS ? 'iPhone/iOS Safari' : 'Laptop/Desktop'} • Origin: ${window.location.origin}`;
+    log(`Started diagnostics on ${navigator.userAgent}`);
+
+    // 1. Check Index.html config vs Live
+    try {
+      const idxRes = await fetch('/index.html?nocache=' + Date.now());
+      const idxText = await idxRes.text();
+      const usesProxy = idxText.includes("window.location.origin + '/supabase'");
+      const usesLegacyKey = idxText.includes('eyJhbGciOiJIUzI1NiIs');
+      const hasBearer = idxText.includes("'Authorization': 'Bearer '");
+      log(`index.html check -> Proxy: ${usesProxy}, LegacyJWT: ${usesLegacyKey}, BearerHeader: ${hasBearer}`);
+      if (!usesProxy || !usesLegacyKey || !hasBearer) {
+        log('WARNING: Live index.html is missing latest Proxy/JWT/Bearer config!', 'WARN');
+      }
+    } catch (e) {
+      log('Could not inspect index.html: ' + e.message, 'ERR');
+    }
+
+    // 2. Test Vercel Proxy -> Supabase REST
+    let activeBase = PROXY_URL;
+    try {
+      const t0 = performance.now();
+      const res = await fetch(`${PROXY_URL}/rest/v1/${TABLE}?select=store_key,updated_at`, { headers: headers() });
+      const ms = Math.round(performance.now() - t0);
+      const bodyText = await res.text();
+
+      if (res.ok) {
+        document.getElementById('net-status').innerHTML = `<span class="ok">● Connected (${ms}ms)</span>`;
+        document.getElementById('net-detail').textContent = `Vercel Proxy OK (HTTP ${res.status})`;
+        document.getElementById('db-status').innerHTML = `<span class="ok">● Table Accessible</span>`;
+        const rows = JSON.parse(bodyText);
+        document.getElementById('db-detail').textContent = `Found ${rows.length} keys in Supabase table '${TABLE}'`;
+        log(`Supabase Proxy OK (${ms}ms). Keys in cloud: ${rows.map(r => r.store_key).join(', ') || 'NONE (Table is empty!)'}`, 'OK');
+      } else {
+        document.getElementById('net-status').innerHTML = `<span class="warn">● Proxy Reached (HTTP ${res.status})</span>`;
+        document.getElementById('net-detail').textContent = `Endpoint: ${PROXY_URL}`;
+        document.getElementById('db-status').innerHTML = `<span class="err">✖ Error ${res.status}</span>`;
+        document.getElementById('db-detail').textContent = bodyText.slice(0, 140);
+        log(`Supabase returned HTTP ${res.status}: ${bodyText}`, 'ERR');
+        if (res.status === 401) log('ROOT CAUSE: Invalid API Key or missing Bearer token.', 'ERR');
+        if (res.status === 404) log(`ROOT CAUSE: Table '${TABLE}' does not exist in Supabase!`, 'ERR');
+        if (res.status === 502) log('ROOT CAUSE: Vercel Proxy cannot reach Supabase URL.', 'ERR');
+      }
+    } catch (err) {
+      document.getElementById('net-status').innerHTML = `<span class="err">✖ Network Blocked</span>`;
+      document.getElementById('net-detail').textContent = err.message;
+      log(`Fetch failed: ${err.message}`, 'ERR');
+    }
+
+    // 3. LocalStorage vs Cloud Password & Bills Check
+    const localKeys = Object.keys(localStorage).filter(k => k.startsWith('chaiva_'));
+    const localPwd = localStorage.getItem('chaiva_pos_lock_pwd_v1') || '(Default: chaiva123)';
+    const localBillsRaw = localStorage.getItem('chaiva_pos_bills_v2');
+    let billCount = 0;
+    try { billCount = localBillsRaw ? JSON.parse(localBillsRaw).length : 0; } catch {}
+
+    document.getElementById('sync-status').innerHTML = `<span class="${billCount > 0 ? 'ok' : 'warn'}">${billCount} Local Bills</span>`;
+    document.getElementById('sync-detail').textContent = `Local Password: ${localPwd} | Total chaiva_* keys: ${localKeys.length}`;
+    log(`LocalStorage -> Bills: ${billCount}, Password: ${localPwd}, Keys: [${localKeys.join(', ')}]`);
+
+    // 4. Service Worker Check
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      document.getElementById('sw-status').innerHTML = `<span class="ok">${regs.length} Active SW</span>`;
+      document.getElementById('sw-detail').textContent = regs.map(r => r.active?.scriptURL || 'installing').join(', ') || 'None';
+      log(`Service Workers registered: ${regs.length}`);
+    } else {
+      document.getElementById('sw-status').textContent = 'Not Supported / Lockdown';
+    }
+  }
+
+  async function testWriteAndRead() {
+    log('Testing write to Supabase table...');
+    try {
+      const payload = {
+        store_key: 'chaiva_diag_ping',
+        store_value: JSON.stringify({ ping: 'ok', at: new Date().toISOString() }),
+        updated_at: new Date().toISOString()
+      };
+      const res = await fetch(`${PROXY_URL}/rest/v1/${TABLE}?on_conflict=store_key`, {
+        method: 'POST',
+        headers: { ...headers(), 'Prefer': 'resolution=merge-duplicates,return=representation' },
+        body: JSON.stringify(payload)
+      });
+      const txt = await res.text();
+      if (res.ok) {
+        log(`WRITE SUCCESS (HTTP ${res.status}): Cloud write & RLS permissions are 100% working!`, 'OK');
+        runAllChecks();
+      } else {
+        log(`WRITE FAILED (HTTP ${res.status}): ${txt} -> Check RLS Policy on '${TABLE}'!`, 'ERR');
+      }
+    } catch (e) {
+      log(`WRITE EXCEPTION: ${e.message}`, 'ERR');
+    }
+  }
+
+  async function forcePushLocalToCloud() {
+    const keys = Object.keys(localStorage).filter(k => k.startsWith('chaiva_'));
+    if (!keys.length) return log('No local chaiva_* data found on this device to push.', 'WARN');
+    log(`Pushing ${keys.length} local keys to Supabase cloud...`);
+    for (const k of keys) {
+      const res = await fetch(`${PROXY_URL}/rest/v1/${TABLE}?on_conflict=store_key`, {
+        method: 'POST',
+        headers: { ...headers(), 'Prefer': 'resolution=merge-duplicates' },
+        body: JSON.stringify({ store_key: k, store_value: localStorage.getItem(k), updated_at: new Date().toISOString() })
+      });
+      log(`Push ${k} -> HTTP ${res.status}`, res.ok ? 'OK' : 'ERR');
+    }
+    runAllChecks();
+  }
+
+  async function forcePullCloudToLocal() {
+    log('Pulling all data from Supabase cloud to this device...');
+    const res = await fetch(`${PROXY_URL}/rest/v1/${TABLE}?select=store_key,store_value`, { headers: headers() });
+    if (!res.ok) return log(`Pull failed: HTTP ${res.status}`, 'ERR');
+    const rows = await res.json();
+    rows.forEach(r => {
+      if (r.store_key && r.store_value !== null) {
+        localStorage.setItem(r.store_key, r.store_value);
+        log(`Saved ${r.store_key} to localStorage`, 'OK');
+      }
+    });
+    log(`Done! ${rows.length} keys synced from cloud. Now open POS!`, 'OK');
+    runAllChecks();
+  }
+
+  async function clearSwAndReload() {
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      for (const r of regs) await r.unregister();
+    }
+    const cacheNames = await caches.keys();
+    for (const c of cacheNames) await caches.delete(c);
+    window.location.reload(true);
+  }
+
+  runAllChecks();
+</script>
+</body>
+</html>

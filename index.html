@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -143,9 +143,7 @@
             </div>
             <div>
                 <h2 class="text-xl font-black tracking-wider text-[#9D174D]">CHAIVA POS LOCKED</h2>
-                <p class="text-xs font-semibold text-slate-500 mt-1">
-                    Sales &amp; Payment History surakshit rakhne ke liye Password darj karein
-                </p>
+                
             </div>
 
             <form onsubmit="handleUnlockSubmit(event)" class="space-y-3 text-left">
@@ -162,9 +160,7 @@
                 </button>
             </form>
 
-            <p class="text-[10px] font-semibold text-slate-400">
-                Default Password: <span class="font-mono-receipt font-bold text-pink-800">chaiva123</span> (Unlock ke baad badal sakte hain)
-            </p>
+            
         </div>
     </div>
 
@@ -1127,8 +1123,7 @@
         }
 
         async function getActivePasswordHash() {
-            const savedHash = localStorage.getItem(STORAGE_KEYS.PASSWORD);
-            if (savedHash && savedHash.length === 64) return savedHash;
+            const rawHash = localStorage.getItem(STORAGE_KEYS.PASSWORD); const savedHash = rawHash ? rawHash.replace(/["'\s]/g, '') : ''; if (savedHash.length === 64) { if (rawHash !== savedHash) localStorage.setItem(STORAGE_KEYS.PASSWORD, savedHash); return savedHash; }
             const defaultHash = await hashPasswordSHA256(DEFAULT_POS_PASSWORD);
             localStorage.setItem(STORAGE_KEYS.PASSWORD, defaultHash);
             return defaultHash;
@@ -3032,3 +3027,4 @@
     </script>
 </body>
 </html>
+

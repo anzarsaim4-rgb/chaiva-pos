@@ -1,4 +1,4 @@
-const CACHE_NAME = 'chaiva-pos-pwa-v16';
+﻿const CACHE_NAME = 'chaiva-pos-pwa-v17';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -15,7 +15,7 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.url.includes('supabase.co')) return;
-  event.respondWith(
+  if (!event.request.url.startsWith('http')) return; event.respondWith(
     fetch(event.request)
       .then((networkResponse) => {
         if (event.request.method === 'GET' && networkResponse.status === 200) {
@@ -27,3 +27,4 @@ self.addEventListener('fetch', (event) => {
       .catch(() => caches.match(event.request))
   );
 });
+

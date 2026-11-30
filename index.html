@@ -1459,7 +1459,7 @@
         // 5. INITIALIZATION & AUDIT LOGGER
         // =========================================================================
         function logAuditEvent(actionType, details) {
-            auditLogs.unshift({
+            if (!Array.isArray(auditLogs)) auditLogs = []; auditLogs.unshift({
                 id: Date.now() + Math.random(),
                 timestamp: new Date().toLocaleString('en-IN', {
                     day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit'
@@ -2953,6 +2953,11 @@
         }
 
         function refreshAllViews() {
+            if (!Array.isArray(menuItems) || menuItems.length === 0) menuItems = [...INITIAL_CHAIVA_MENU];
+            if (!billsByDate || typeof billsByDate !== 'object' || Array.isArray(billsByDate)) billsByDate = {};
+            Object.keys(billsByDate).forEach(k => { if (!Array.isArray(billsByDate[k])) billsByDate[k] = []; });
+            if (!Array.isArray(auditLogs)) auditLogs = [];
+            if (!Array.isArray(staffMembers) || staffMembers.length === 0) staffMembers = [{ id: 'stf_owner', name: 'Admin (Owner)', role: 'Owner' }];
             document.getElementById('activeDateLabel').textContent = formatHumanDate(selectedDateKey);
             document.getElementById('activeDateInput').value = selectedDateKey;
             document.getElementById('hdrActiveStaffName').textContent = activeStaff.name;
@@ -3058,6 +3063,7 @@
     </script>
 </body>
 </html>
+
 
 
 

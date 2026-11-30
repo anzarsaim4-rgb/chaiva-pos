@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -161,7 +161,7 @@
     const localPwd = localStorage.getItem('chaiva_pos_lock_pwd_v1') || '(Default: chaiva123)';
     const localBillsRaw = localStorage.getItem('chaiva_pos_bills_v2');
     let billCount = 0;
-    try { billCount = localBillsRaw ? JSON.parse(localBillsRaw).length : 0; } catch {}
+    try { const parsedB = localBillsRaw ? JSON.parse(localBillsRaw) : {}; billCount = Array.isArray(parsedB) ? parsedB.length : Object.values(parsedB).reduce((s, a) => s + (Array.isArray(a) ? a.length : 0), 0); } catch {}
 
     document.getElementById('sync-status').innerHTML = `<span class="${billCount > 0 ? 'ok' : 'warn'}">${billCount} Local Bills</span>`;
     document.getElementById('sync-detail').textContent = `Local Password: ${localPwd} | Total chaiva_* keys: ${localKeys.length}`;
